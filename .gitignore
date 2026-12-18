@@ -1,0 +1,19 @@
+# Build and release output
+*.exe
+*.pdb
+*.zip
+artifacts/
+bin/
+obj/
+.vs/
+*.user
+# Machine-local settings and diagnostics
+*.ini
+*.log
+*.tmp
+ai-settings*.json*
+.env*
+backups/
+*.pfx
+*.key
+*.pem
