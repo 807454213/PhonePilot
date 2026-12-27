@@ -14,12 +14,16 @@ internal sealed class AiForm : WindowShell
     private readonly Settings mirrorSettings;
     private ApiSettings api;
     private readonly ChatTimeline transcript;
+    private readonly FlowLayoutPanel shortcuts;
+    private readonly RoundedPanel composer;
     private readonly TextBox input, approvalText;
     private readonly Label status, modelLabel, placeholder, composerHint, questionTitle;
     private readonly TextBox questionText;
     private readonly RoundedPanel questionCard;
     private readonly FlowLayoutPanel questionChoices;
-    private readonly Button send, clear;
+    private readonly Button send, clear, copyResult;
+    internal Action<string> CopyNumber = text => Clipboard.SetText(text);
+    private string copyMessage, statusBeforeCopy;
     private readonly RailButton toggleChat, stop, reconnect;
     private readonly ToolStripMenuItem configure, mirrorPreferences, repairView, chooseDevice;
     private readonly Panel approval, mirrorPanel, sidebar, toolRail;
@@ -106,9 +110,11 @@ internal sealed class AiForm : WindowShell
             TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(25), BackColor = mirrorPanel.BackColor, Font = new Font(Font.FontFamily, 11) };
         mirrorPanel.Controls.Add(placeholder);
         Controls.Add(mirrorPanel); Controls.Add(sidebar); Controls.Add(toolRail);
-        var chat = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 6, ColumnCount = 1, BackColor = UiTheme.Canvas, Padding = new Padding(21, 24, 20, 4) };
+        var chat = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 7, ColumnCount = 1, BackColor = UiTheme.Canvas, Padding = new Padding(21, 24, 20, 4) };
         chat.RowStyles.Add(new RowStyle(SizeType.Absolute, 92)); chat.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        chat.RowStyles.Add(new RowStyle(SizeType.AutoSize)); chat.RowStyles.Add(new RowStyle(SizeType.AutoSize)); chat.RowStyles.Add(new RowStyle(SizeType.Absolute, 120)); chat.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        chat.RowStyles.Add(new RowStyle(SizeType.AutoSize)); chat.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        chat.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        chat.RowStyles.Add(new RowStyle(SizeType.Absolute, 120)); chat.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         sidebar.Controls.Add(chat); sidebar.Controls.Add(status);
         var heading = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
         var appName = new Label { Text = "手机智控", AutoSize = true, ForeColor = Muted, Font = new Font(Font.FontFamily, 9), Location = new Point(1, 0), Cursor = Cursors.SizeAll }; heading.Controls.Add(appName);
@@ -135,17 +141,34 @@ internal sealed class AiForm : WindowShell
             ForeColor = Ink, Location = new Point(12, 37), Width = questionCard.Width - 24, Height = 90, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, Font = new Font(Font.FontFamily, 10.5f), AccessibleName = "待回答的问题" };
         questionChoices = new FlowLayoutPanel { Location = new Point(12, 137), Width = questionCard.Width - 24, Height = 70, WrapContents = true, AutoScroll = true, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top, BackColor = questionCard.Fill };
         questionCard.Controls.AddRange(new Control[] { questionTitle, questionText, questionChoices }); chat.Controls.Add(questionCard, 0, 3);
-        var composer = new RoundedPanel { Dock = DockStyle.Fill, Fill = Color.White, Border = UiTheme.Line, Padding = new Padding(12, 10, 12, 10), Margin = new Padding(0, 0, 0, 10) };
+        shortcuts = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true,
+            Margin = new Padding(0, 0, 0, 9), AccessibleName = "快捷指令" };
+        AddShortcut("计算示例", "打开计算器，计算 123 × 12。");
+        AddShortcut("打开相机", "打开相机，先不要拍照。");
+        chat.Controls.Add(shortcuts, 0, 4);
+        composer = new RoundedPanel { Dock = DockStyle.Fill, Fill = Color.White, Border = UiTheme.Line, Padding = new Padding(12, 10, 12, 10), Margin = new Padding(0, 0, 0, 10) };
         composerHint = new Label { Text = "描述你想在手机上做什么", Dock = DockStyle.Top, Height = 23, ForeColor = Muted, BackColor = Color.White, Font = new Font(Font.FontFamily, 8.5f) };
         input = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.None, BorderStyle = BorderStyle.None, BackColor = Color.White,
             Font = new Font(Font.FontFamily, 11), AccessibleName = "手机操作指令" };
-        input.TextChanged += delegate { input.ScrollBars = input.TextLength > 160 ? ScrollBars.Vertical : ScrollBars.None; };
+        composerHint.AutoEllipsis = true;
+        input.TextChanged += delegate {
+            if (copyMessage != null && status.Text == copyMessage) status.Text = statusBeforeCopy;
+            copyMessage = statusBeforeCopy = null;
+            input.ScrollBars = input.TextLength > 160 ? ScrollBars.Vertical : ScrollBars.None;
+            RefreshComposer();
+        };
         input.KeyDown += async delegate(object sender, KeyEventArgs e) { if (e.Control && e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await StartTask(); } };
-        composer.Controls.Add(input); composer.Controls.Add(composerHint); chat.Controls.Add(composer, 0, 4);
+        composer.Controls.Add(input); composer.Controls.Add(composerHint); chat.Controls.Add(composer, 0, 5);
         var commandBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
         send = Button("发送指令", true); send.Width = 138;
-        commandBar.Controls.AddRange(new Control[] { send, new Label { Text = "Ctrl + Enter", AutoSize = true, ForeColor = Muted, Margin = new Padding(9, 10, 0, 0), Font = new Font(Font.FontFamily, 8.5f) } });
-        chat.Controls.Add(commandBar, 0, 5);
+        copyResult = Button("复制结果", false);
+        copyResult.Width = 94;
+        copyResult.Visible = false;
+        copyResult.AccessibleName = "复制本地试算的数值，不操作手机";
+        tips.SetToolTip(copyResult, "仅复制数值到电脑，不发送指令");
+        copyResult.Click += delegate { CopyPreview(); };
+        commandBar.Controls.AddRange(new Control[] { send, copyResult, new Label { Text = "Ctrl + Enter", AutoSize = true, ForeColor = Muted, Margin = new Padding(9, 10, 0, 0), Font = new Font(Font.FontFamily, 8.5f) } });
+        chat.Controls.Add(commandBar, 0, 6);
         mirror = new MirrorHost(mirrorPanel, settings);
         mirror.VideoSizeChanged += delegate { FitMirrorWindow(); };
         mirror.StateChanged += delegate(string text, bool ready) {
@@ -208,6 +231,89 @@ internal sealed class AiForm : WindowShell
             else { lifetime.Cancel(); mirror.Dispose(); tips.Dispose(); }
         };
     }
+    private Button ShortcutButton(string caption)
+    {
+        Button button = Button(caption, false);
+        button.MinimumSize = new Size(85, 32);
+        button.Size = new Size(102, 34);
+        button.Font = new Font(Font.FontFamily, 9);
+        return button;
+    }
+
+    private void AddShortcut(string caption, string example)
+    {
+        Button button = ShortcutButton(caption);
+        tips.SetToolTip(button, "填入示例，发送前可以修改");
+        button.Click += delegate {
+            if (run != null || answer != null || input.TextLength != 0) return;
+            input.Text = example;
+            input.SelectionStart = input.TextLength;
+            input.Focus();
+        };
+        shortcuts.Controls.Add(button);
+    }
+
+    private void CopyPreview()
+    {
+        QuickCalculation value;
+        if (answer != null || run != null || !QuickCalculation.TryParse(input.Text, out value)) return;
+        try
+        {
+            CopyNumber(value.Result);
+            ShowCopyMessage("已复制 " + value.Result + "，未发送指令。");
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            ShowCopyMessage("剪贴板正忙，请稍后再试。");
+        }
+    }
+
+    private void ShowCopyMessage(string message)
+    {
+        if (copyMessage == null || status.Text != copyMessage) statusBeforeCopy = status.Text;
+        status.Text = copyMessage = message;
+    }
+
+    private void RefreshComposer()
+    {
+        bool blank = String.IsNullOrWhiteSpace(input.Text);
+        shortcuts.Visible = run == null && answer == null && input.TextLength == 0;
+        if (answer != null || run != null) copyResult.Visible = false;
+        if (answer != null) return;
+        send.Enabled = run == null && !blank && input.TextLength <= 6000;
+        if (run != null)
+        {
+            composerHint.Text = "任务进行中，可在左侧停止";
+            composerHint.ForeColor = Muted;
+            composer.Border = UiTheme.Line;
+            tips.SetToolTip(composerHint, "");
+            composer.Invalidate();
+            return;
+        }
+        QuickCalculation preview;
+        bool local = QuickCalculation.TryParse(input.Text, out preview);
+        copyResult.Visible = local;
+        tips.SetToolTip(send, local && !api.ConfirmEach ?
+            "先使用手机计算器。若要改用模型，会再征得你的确认。" :
+            (blank ? "请先填写指令" : "发送指令给模型，按设置提供当前页面信息"));
+        send.Text = local && !api.ConfirmEach ? "在手机上计算" : "发送指令";
+        composerHint.ForeColor = local ? Color.FromArgb(25, 112, 82) : Muted;
+        if (local)
+            composerHint.Text = (api.ConfirmEach ? "试算 · 发送将使用模型   " : "本地试算   ") + preview.Display;
+        else if (input.TextLength > 6000)
+        {
+            composerHint.Text = "超出 " + (input.TextLength - 6000) + " 字，最多可输入 6000 字";
+            composerHint.ForeColor = Color.FromArgb(174, 54, 38);
+        }
+        else if (!blank && String.IsNullOrWhiteSpace(api.Key))
+            composerHint.Text = "此指令需要先配置模型";
+        else
+            composerHint.Text = "描述你想在手机上做什么";
+        tips.SetToolTip(composerHint, composerHint.Text);
+        composer.Border = local ? Color.FromArgb(147, 202, 181) : UiTheme.Line;
+        composer.Invalidate();
+    }
+
     internal void SetChatExpanded(bool expanded, bool resizeWindow = true, bool remember = true)
     {
         bool wasExpanded = ChatExpanded;
@@ -286,6 +392,7 @@ internal sealed class AiForm : WindowShell
     {
         string name = String.IsNullOrWhiteSpace(api.Key) ? "待配置模型" : api.Model;
         if (name.Length > 23) name = name.Substring(0, 20) + "…";
+        RefreshComposer();
         modelLabel.Text = name + (api.ControlsOnly ? " · 仅控件" : "") +
             (modelRequests == 0 ? "" : " · 请求 " + modelRequests + "/" + api.MaxRequests);
     }
@@ -307,7 +414,11 @@ internal sealed class AiForm : WindowShell
         });
     }
     private void Busy(bool value)
-    { send.Enabled = input.Enabled = configure.Enabled = clear.Enabled = reconnect.Enabled = mirrorPreferences.Enabled = repairView.Enabled = chooseDevice.Enabled = !value; stop.Enabled = value; }
+    {
+        send.Enabled = input.Enabled = configure.Enabled = clear.Enabled = reconnect.Enabled = mirrorPreferences.Enabled = repairView.Enabled = chooseDevice.Enabled = !value;
+        stop.Enabled = value;
+        RefreshComposer();
+    }
     private async Task ReconnectVideo(bool restart = true)
     {
         if (run != null || mirror.Connecting) return;
@@ -347,7 +458,11 @@ internal sealed class AiForm : WindowShell
                 tips.SetToolTip(button, choice);
                 button.Click += delegate { Respond(selected); }; questionChoices.Controls.Add(button);
             }
+            shortcuts.Visible = false;
             questionCard.Visible = true; input.Enabled = send.Enabled = !question.Manual; input.Clear();
+            composerHint.ForeColor = Muted;
+            composer.Border = UiTheme.Line;
+            tips.SetToolTip(composerHint, "");
             send.Text = question.Manual ? "请用上方按钮" : "回复并继续";
             PlayRequestCue();
             composerHint.Text = question.Manual ? "请直接在手机操作，完成后点击上方按钮" : "回答将发送给模型；请勿填写密码或验证码"; status.Text = question.Manual ? "等待你在手机完成，任务保持暂停。" : "等待你的回答，任务保持暂停。"; if (input.Enabled) input.Focus();
@@ -381,7 +496,7 @@ internal sealed class AiForm : WindowShell
         string instruction = input.Text.Trim(); if (instruction.Length == 0) return;
         if (answer != null) { Respond(instruction); return; }
         if (run != null) return;
-        if (instruction.Length > 6000) { Add("提示", "指令请控制在 6000 字以内。"); return; }
+        if (input.TextLength > 6000) { Add("提示", "指令请控制在 6000 字以内。"); return; }
         if (!mirror.Connected || mirror.Connecting) { Add("提示", "手机画面尚未连接，请先点击侧边“重连”。"); return; }
         if (mirror.Protected) { Add("提示", "请先在手机上完成登录或验证，等投屏恢复后再发指令。"); return; }
         QuickCalculation quick;

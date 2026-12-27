@@ -20,8 +20,11 @@ internal sealed class QuickCalculation
     internal static bool TryParse(string instruction, out QuickCalculation calculation)
     {
         calculation = null;
+        if (String.IsNullOrWhiteSpace(instruction) || instruction.Length > 6000) return false;
         string normalized = instruction.Replace("×", "*").Replace("÷", "/").Replace("乘以", "*").Replace("除以", "/");
-        var match = Regex.Match(normalized, @"^\s*(?:请)?(?:帮我)?(?:打开|使用|用)?(?:手机|小米)?计算器[，,\s]*(?:计算|算一下|算算|算)?\s*([+-]?\d{1,8}(?:\.\d{1,6})?\s*[+*/-]\s*[+-]?\d{1,8}(?:\.\d{1,6})?)\s*(?:等于多少|是多少|的结果)?[?？。!！]?\s*$");
+        // Each whitespace run has a single owner, even when optional words are
+        // omitted. The live preview runs synchronously while a user pastes text.
+        var match = Regex.Match(normalized.Trim(), @"\A(?:请)?(?:帮我)?(?:打开|使用|用)?(?:手机|小米)?计算器[，,\s]*(?:(?:计算|算一下|算算|算)\s*)?([+-]?\d{1,8}(?:\.\d{1,6})?\s*[+*/-]\s*[+-]?\d{1,8}(?:\.\d{1,6})?)\s*(?:等于多少|是多少|的结果)?[?？。!！]?\z");
         if (!match.Success) return false;
         string expression = Regex.Replace(match.Groups[1].Value, @"\s", "");
         var values = Regex.Match(expression, @"^([+-]?\d+(?:\.\d+)?)([+*/-])([+-]?\d+(?:\.\d+)?)$");
@@ -46,6 +49,15 @@ internal sealed class QuickCalculation
         string label = key == "clear" ? "清除" : "等于";
         return nodes.SingleOrDefault(e => e.Description == label);
     }
+    internal string Display
+    {
+        get
+        {
+            return Expression.Replace("*", " × ").Replace("/", " ÷ ").Replace("+", " + ").Replace("-", " − ")
+                + " = " + Result;
+        }
+    }
+
     internal static bool Verified(UiTree tree, string expected)
     {
         decimal target; if (!Decimal.TryParse(expected, NumberStyles.Float, CultureInfo.InvariantCulture, out target)) return false;

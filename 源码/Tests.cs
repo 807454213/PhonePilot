@@ -169,6 +169,42 @@ internal static class Tests
                     int narrow = form.Width;
                     form.SetChatExpanded(true, true, false); await Task.Delay(50);
                     Check("sidebar expands within same form", () => Assert(form.ChatExpanded && form.ClientSize.Width > narrow));
+                    var editor = Children(form).OfType<TextBox>().Single(c => c.AccessibleName == "手机操作指令");
+                    var example = Children(form).OfType<Button>().Single(c => c.Text == "计算示例");
+                    var camera = Children(form).OfType<Button>().Single(c => c.Text == "打开相机");
+                    example.PerformClick();
+                    await Task.Delay(40);
+                    Check("example only fills draft without sending", () => Assert(editor.Enabled && editor.Text.Contains("123 × 12") && !example.Visible));
+                    Check("offline calculator preview precedes sending", () => Assert(Children(form).OfType<Label>().Any(c => c.Visible && c.Text.Contains("本地试算") && c.Text.Contains("1476"))));
+                    Render(form, "calculation.png");
+                    Button copy = Children(form).OfType<Button>().SingleOrDefault(c => c.Text == "复制结果");
+                    Check("calculator offers copy before connecting", () => Assert(copy != null && copy.Visible && copy.Enabled));
+                    string copied = null;
+                    form.CopyNumber = text => copied = text;
+                    copy.PerformClick();
+                    Check("local copy does not send or overwrite the draft", () => Assert(copied == "1476" &&
+                        editor.Text.Contains("123 × 12") && !form.Mirror.Connected));
+                    Render(form, "copied.png");
+                    editor.Text = "打开计算器，计算 1 ÷ 8。";
+                    copy.PerformClick();
+                    Check("copy always uses the latest result", () => Assert(copied == "0.125"));
+                    form.CopyNumber = text => { throw new System.Runtime.InteropServices.ExternalException("clipboard busy"); };
+                    copy.PerformClick();
+                    Check("clipboard contention keeps the draft", () => Assert(editor.Text.Contains("1 ÷ 8") &&
+                        Children(form).OfType<Label>().Any(c => c.Text.Contains("剪贴板"))));
+                    editor.Text = new string('A', 6001);
+                    Check("long draft blocks submit and old result", () => Assert(!copy.Visible &&
+                        !Children(form).OfType<Button>().Single(b=>b.Text=="发送指令").Enabled));
+                    Check("editing clears obsolete clipboard feedback", () => Assert(!Children(form).OfType<Label>().Any(c => c.Text.Contains("剪贴板正忙"))));
+                    Render(form, "over-limit.png");
+                    editor.Text = "计算器算 1 / 0";
+                    Check("invalid calculation clears local preview", () => Assert(!Children(form).OfType<Label>().Any(c => c.Text.Contains("本地试算"))));
+                    Check("invalid expression cannot copy earlier result", () => Assert(!copy.Visible));
+                    editor.Clear(); camera.PerformClick();
+                    Check("camera shortcut stays a draft", () => Assert(editor.Text == "打开相机，先不要拍照。" && !form.Mirror.Connected));
+                    Check("valid non-math draft restores send", () => Assert(Children(form).OfType<Button>().Single(b=>b.Text=="发送指令").Enabled));
+                    editor.Clear();
+                    Check("empty draft cannot be submitted", () => Assert(!Children(form).OfType<Button>().Single(b=>b.Text=="发送指令").Enabled));
                     form.SetChatExpanded(false, true, false);
                     Check("sidebar can collapse again", () => Assert(!form.ChatExpanded));
                     Check("sidebar toggle preserves phone window width", () => Assert(Math.Abs(form.Width - narrow) <= 2));
